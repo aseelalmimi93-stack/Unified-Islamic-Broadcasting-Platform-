@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#0f172a" />
+    <link rel="icon" type="image/jpeg" href="/logo.jpg" />
+    <link rel="apple-touch-icon" href="/logo.jpg" />
+    <title>منصة البث الإسلامي الموحد - البث الإسلامي المباشر</title>
+    <meta name="description" content="منصة البث الإسلامي الموحد للبث المباشر للقنوات الإذاعية والتلفزيونية الإسلامية والقرآن الكريم والمحاضرات الدينية." />
+    <meta name="keywords" content="منصة البث الإسلامي الموحد, البث الإسلامي المباشر, إذاعة القرآن الكريم, قنوات إسلامية, بث مباشر إسلامي, قرآن مباشر, محاضرات دينية" />
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="منصة البث الإسلامي الموحد" />
+    <meta property="og:description" content="البث المباشر للقنوات الإذاعية والتلفزيونية الإسلامية والقرآن الكريم على مدار الساعة." />
+    <meta property="og:image" content="/logo.jpg" />
+    <!-- Twitter -->
+    <meta property="twitter:card" content="summary_large_image" />
+    <meta property="twitter:title" content="منصة البث الإسلامي الموحد" />
+    <meta property="twitter:description" content="البث المباشر للقنوات الإذاعية والتلفزيونية الإسلامية والقرآن الكريم على مدار الساعة." />
+    <meta property="twitter:image" content="/logo.jpg" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js')
+            .then(reg => console.log('Service Worker registered successfully:', reg.scope))
+            .catch(err => console.error('Service Worker registration failed:', err));
+        });
+      }
+    </script>
+  </body>
+</html>

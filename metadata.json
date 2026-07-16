@@ -1,0 +1,6 @@
+{
+  "name": "منصة البث الإسلامي الموحد",
+  "description": "تطبيق بث مباشر وإعادة توجيه بث قنوات القرآن الكريم والسنة النبوية السعودية لقناتك الخاصة (يوتيوب/فيسبوك) بشكل مجاني وبدون حقوق.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
