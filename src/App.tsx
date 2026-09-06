@@ -6,6 +6,7 @@ import {
   Download, Video, Music, Check, StopCircle, X, Share
 } from 'lucide-react';
 import HlsPlayer from './components/HlsPlayer';
+import { safeStorage } from './utils/storage';
 
 interface Channel {
   id: string;
@@ -196,7 +197,7 @@ export default function App() {
     logs: [],
   });
 
-  const [streamMode, setStreamMode] = useState<'copy' | 'transcode'>('copy');
+  const [streamMode, setStreamMode] = useState<'copy' | 'transcode'>('transcode');
   const [actionLoading, setActionLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -207,6 +208,9 @@ export default function App() {
   const [isInstallable, setIsInstallable] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
+  const [hasInstalled, setHasInstalled] = useState(() => {
+    return safeStorage.getItem('pwa_installed') === 'true';
+  });
   const [showIOSHelp, setShowIOSHelp] = useState(false);
   const [isInIframe, setIsInIframe] = useState(false);
   const [showIframeHelp, setShowIframeHelp] = useState(false);
@@ -226,15 +230,27 @@ export default function App() {
     const isIOSDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
     setIsIOS(isIOSDevice);
 
-    // Check if already running as PWA standalone
-    const isStandaloneMode = window.matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone;
+    // Check if running as standalone PWA app or opened from installed shortcut
+    const isStandaloneMode = 
+      window.matchMedia("(display-mode: standalone)").matches || 
+      (navigator as any).standalone === true ||
+      document.referrer.includes('android-app://');
+      
     setIsStandalone(isStandaloneMode);
     setIsInIframe(window.self !== window.top);
+
+    // If running in standalone mode, mark installed
+    if (isStandaloneMode) {
+      setHasInstalled(true);
+      safeStorage.setItem('pwa_installed', 'true');
+    }
 
     // Handle app installed event
     const handleAppInstalled = () => {
       setIsInstallable(false);
       setDeferredPrompt(null);
+      setHasInstalled(true);
+      safeStorage.setItem('pwa_installed', 'true');
       console.log("App was successfully installed!");
     };
     window.addEventListener("appinstalled", handleAppInstalled);
@@ -246,12 +262,28 @@ export default function App() {
   }, []);
 
   const handleInstallClick = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === "accepted") {
-      setIsInstallable(false);
-      setDeferredPrompt(null);
+    if (deferredPrompt) {
+      try {
+        deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        if (outcome === "accepted") {
+          setIsInstallable(false);
+          setDeferredPrompt(null);
+          setHasInstalled(true);
+          safeStorage.setItem('pwa_installed', 'true');
+        }
+      } catch (err) {
+        console.error("Failed to show install prompt:", err);
+        if (isIOS) setShowIOSHelp(true);
+        else if (isInIframe) setShowIframeHelp(true);
+        else setShowManualHelp(true);
+      }
+    } else if (isIOS) {
+      setShowIOSHelp(true);
+    } else if (isInIframe) {
+      setShowIframeHelp(true);
+    } else {
+      setShowManualHelp(true);
     }
   };
 
@@ -265,10 +297,10 @@ export default function App() {
     fetchStreamStatus();
 
     // Load saved settings
-    const savedServer = localStorage.getItem('rtmp_server');
-    const savedKey = localStorage.getItem('rtmp_key');
-    const savedName = localStorage.getItem('rtmp_channel_name');
-    const savedMode = localStorage.getItem('rtmp_mode');
+    const savedServer = safeStorage.getItem('rtmp_server');
+    const savedKey = safeStorage.getItem('rtmp_key');
+    const savedName = safeStorage.getItem('rtmp_channel_name');
+    const savedMode = safeStorage.getItem('rtmp_mode');
 
     if (savedServer) setRtmpServer(savedServer);
     if (savedKey) setStreamKey(savedKey);
@@ -341,10 +373,10 @@ export default function App() {
   };
 
   const saveSettings = () => {
-    localStorage.setItem('rtmp_server', rtmpServer);
-    localStorage.setItem('rtmp_key', streamKey);
-    localStorage.setItem('rtmp_channel_name', channelName);
-    localStorage.setItem('rtmp_mode', streamMode);
+    safeStorage.setItem('rtmp_server', rtmpServer);
+    safeStorage.setItem('rtmp_key', streamKey);
+    safeStorage.setItem('rtmp_channel_name', channelName);
+    safeStorage.setItem('rtmp_mode', streamMode);
     
     setSuccessMsg('تم حفظ إعدادات الربط بنجاح في متصفحك.');
     setTimeout(() => setSuccessMsg(null), 4000);
@@ -366,10 +398,10 @@ export default function App() {
     setStreamStatus(prev => ({ ...prev, error: null }));
 
     // Save settings before start
-    localStorage.setItem('rtmp_server', rtmpServer);
-    localStorage.setItem('rtmp_key', streamKey);
-    localStorage.setItem('rtmp_channel_name', channelName);
-    localStorage.setItem('rtmp_mode', streamMode);
+    safeStorage.setItem('rtmp_server', rtmpServer);
+    safeStorage.setItem('rtmp_key', streamKey);
+    safeStorage.setItem('rtmp_channel_name', channelName);
+    safeStorage.setItem('rtmp_mode', streamMode);
 
     try {
       const res = await fetch('/api/stream/start', {
@@ -479,48 +511,17 @@ export default function App() {
 
           {/* Mecca Live Clock & Telemetry & Install Button */}
           <div className="flex flex-wrap items-center gap-3">
-            {isInIframe ? (
-              /* 1. If inside an iframe (such as AI Studio preview iframe) */
-              <button
-                onClick={() => setShowIframeHelp(true)}
-                className="flex items-center gap-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all border border-amber-500/20"
-                title="طريقة تثبيت وتنزيل التطبيق"
-              >
-                <HelpCircle className="w-4 h-4 text-amber-400" />
-                تنزيل التطبيق
-              </button>
-            ) : isStandalone ? (
-              /* Already running inside PWA window (standalone) - do not show download button */
+            {isStandalone || hasInstalled ? (
+              /* Clean experience for installed app / standalone mode - zero installation prompts */
               null
-            ) : isIOS ? (
-              /* 2. If iOS device (Safari) */
-              <button
-                onClick={() => setShowIOSHelp(true)}
-                className="flex items-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all border border-neutral-700"
-                title="طريقة تثبيت التطبيق على الآيفون"
-              >
-                <Download className="w-4 h-4" />
-                تنزيل للجوال
-              </button>
-            ) : isInstallable ? (
-              /* 3. If automated prompt is supported and ready */
+            ) : (
               <button
                 onClick={handleInstallClick}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer shadow-lg shadow-emerald-950/40 transition-all border border-emerald-500/25 animate-bounce"
-                title="تنزيل التطبيق على جوالك"
-              >
-                <Download className="w-4 h-4" />
-                تنزيل التطبيق
-              </button>
-            ) : (
-              /* 4. If in a standalone browser tab but browser hasn't fired beforeinstallprompt or doesn't support automatic prompt */
-              <button
-                onClick={() => setShowManualHelp(true)}
                 className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer shadow-lg shadow-emerald-950/40 transition-all border border-emerald-500/25"
-                title="طريقة تثبيت التطبيق يدوياً"
+                title="تثبيت التطبيق على جهازك"
               >
                 <Download className="w-4 h-4" />
-                تنزيل التطبيق
+                تثبيت التطبيق
               </button>
             )}
 
@@ -1213,7 +1214,11 @@ export default function App() {
 
             <div className="flex pt-2">
               <button 
-                onClick={() => setShowIOSHelp(false)}
+                onClick={() => {
+                  setShowIOSHelp(false);
+                  setHasInstalled(true);
+                  localStorage.setItem('pwa_installed', 'true');
+                }}
                 className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1"
               >
                 حسناً، سأقوم بالتثبيت الآن
@@ -1239,7 +1244,7 @@ export default function App() {
               <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
                 <Download className="w-5 h-5" />
               </div>
-              <h3 className="text-base font-bold">تنزيل وتثبيت التطبيق على جهازك</h3>
+              <h3 className="text-base font-bold">تثبيت التطبيق على جهازك</h3>
             </div>
 
             <div className="space-y-3.5 text-xs text-neutral-300 leading-relaxed">
@@ -1275,10 +1280,14 @@ export default function App() {
 
             <div className="flex pt-2">
               <button 
-                onClick={() => setShowManualHelp(false)}
+                onClick={() => {
+                  setShowManualHelp(false);
+                  setHasInstalled(true);
+                  localStorage.setItem('pwa_installed', 'true');
+                }}
                 className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1"
               >
-                فهمت، شكراً لك
+                حسناً، فهمت والتثبيت جاهز
               </button>
             </div>
           </div>

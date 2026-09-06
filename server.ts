@@ -7,6 +7,17 @@ import { createServer as createViteServer } from 'vite';
 const app = express();
 const PORT = 3000;
 
+// Set up CORS headers before serving any routes or static files
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(200);
+  }
+  next();
+});
+
 app.use(express.json());
 
 // List of high-quality standard Islamic channels with secure public streams
@@ -177,8 +188,15 @@ function addLog(message: string) {
   console.log(cleanMsg);
 }
 
-// Reusable helper to resolve direct SBA stream URLs (bypasses 302 redirects)
+// Reusable helper to resolve direct SBA stream URLs with caching
+const resolvedUrlCache: { [key: string]: { url: string; timestamp: number } } = {};
+
 async function resolveDirectUrl(channelId: string): Promise<string> {
+  const now = Date.now();
+  if (resolvedUrlCache[channelId] && (now - resolvedUrlCache[channelId].timestamp < 60000)) {
+    return resolvedUrlCache[channelId].url;
+  }
+
   let targetUrl = '';
   if (channelId === 'saudi-quran') {
     targetUrl = 'https://aloula-redirect.vercel.app/7/playlist.m3u8';
@@ -200,7 +218,9 @@ async function resolveDirectUrl(channelId: string): Promise<string> {
     });
 
     const location = response.headers.get('location');
-    return location || targetUrl;
+    const finalUrl = location || targetUrl;
+    resolvedUrlCache[channelId] = { url: finalUrl, timestamp: now };
+    return finalUrl;
   } catch (error) {
     console.error(`Error resolving stream for ${channelId}:`, error);
     return targetUrl;
@@ -252,26 +272,21 @@ app.post('/api/stream/start', async (req, res) => {
   if (cleanRtmpServer.startsWith('rtmp://')) {
     if (cleanRtmpServer.includes('youtube.com')) {
       cleanRtmpServer = cleanRtmpServer.replace('rtmp://', 'rtmps://');
-      if (!cleanRtmpServer.includes(':443')) {
-        cleanRtmpServer = cleanRtmpServer.replace('youtube.com/live2', 'youtube.com:443/live2');
-      }
-      addLog(`تمت ترقية رابط البث تلقائياً إلى الاتصال الآمن (RTMPS) لمنفذ 443 لتجاوز قيود الخادم والشبكة.`);
+      addLog(`تمت ترقية رابط البث تلقائياً إلى الاتصال الآمن (RTMPS) عبر منفذ 443.`);
     } else if (cleanRtmpServer.includes('facebook.com')) {
       cleanRtmpServer = cleanRtmpServer.replace('rtmp://', 'rtmps://');
-      if (!cleanRtmpServer.includes(':443')) {
-        cleanRtmpServer = cleanRtmpServer.replace('facebook.com/rtmp', 'facebook.com:443/rtmp');
-      }
-      addLog(`تمت ترقية رابط البث تلقائياً إلى الاتصال الآمن (RTMPS) لمنفذ 443 لتجاوز قيود الخادم والشبكة.`);
+      addLog(`تمت ترقية رابط البث تلقائياً إلى الاتصال الآمن (RTMPS) عبر منفذ 443.`);
     } else {
-      addLog(`تنبيه: يتم البث عبر بروتوكول RTMP العادي (منفذ 1935). إذا فشل الاتصال، يرجى تجربة بروتوكول RTMPS الآمن (منفذ 443) لتجنب قيود الشبكة.`);
+      addLog(`تنبيه: يتم البث عبر بروتوكول RTMP العادي (منفذ 1935). إذا فشل الاتصال، يرجى تجربة بروتوكول RTMPS الآمن.`);
     }
   }
 
   const targetUrl = `${cleanRtmpServer}/${cleanStreamKey}`;
+  const effectiveMode = mode || 'transcode';
 
   addLog(`بدء بث قناة: ${channel.nameAr} (${channel.nameEn})`);
   addLog(`الخادم المستهدف: ${cleanRtmpServer}`);
-  addLog(`الوضع المستخدم: ${mode === 'transcode' ? 'وضع التوافق (إعادة ترميز)' : 'النسخ المباشر (خفيف وبدون ضغط)'}`);
+  addLog(`الوضع المستخدم: ${effectiveMode === 'transcode' ? 'وضع التوافق (إعادة ترميز - الموصى به)' : 'النسخ المباشر'}`);
 
   // Resolve streamUrl directly to avoid 302/redirect handshake issues in FFmpeg
   let streamInputUrl = channel.streamUrl;
@@ -286,12 +301,14 @@ app.post('/api/stream/start', async (req, res) => {
     streamInputUrl = `http://localhost:3000${streamInputUrl}`;
   }
 
+  const userAgentStr = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+  const refererHeader = 'Referer: https://aloula.sa/\r\n';
+
   let args: string[] = [];
   if (channel.isRadio) {
-    // Radio streams are audio-only. To stream to RTMP (like YouTube), we MUST combine a static background image
+    // Radio streams are audio-only. Combine with static logo background
     addLog(`تم اكتشاف قناة صوتية (إذاعة). جاري دمج خلفية مرئية ثابتة للبث المتوافق مع خوادم RTMP...`);
     let bgImage = channel.logo || 'https://i.imgur.com/vHfb3Z4.png';
-    // Use local logo.jpg as a highly reliable fallback and branding background
     const localLogoPath = path.join(process.cwd(), 'public', 'logo.jpg');
     if (fs.existsSync(localLogoPath)) {
       bgImage = localLogoPath;
@@ -299,33 +316,38 @@ app.post('/api/stream/start', async (req, res) => {
     args = [
       '-loglevel', 'info',
       '-loop', '1',
-      '-reconnect', '1',
-      '-reconnect_at_eof', '1',
-      '-reconnect_streamed', '1',
-      '-reconnect_delay_max', '5',
       '-i', bgImage,
+      '-user_agent', userAgentStr,
+      '-headers', refererHeader,
       '-reconnect', '1',
       '-reconnect_at_eof', '1',
       '-reconnect_streamed', '1',
       '-reconnect_delay_max', '5',
       '-i', streamInputUrl,
       '-c:v', 'libx264',
-      '-preset', 'veryfast',
+      '-preset', 'ultrafast',
       '-tune', 'stillimage',
       '-b:v', '1500k',
+      '-maxrate', '2000k',
+      '-bufsize', '4000k',
       '-pix_fmt', 'yuv420p',
+      '-r', '25',
       '-g', '50',
       '-c:a', 'aac',
       '-b:a', '128k',
       '-ar', '44100',
+      '-flvflags', 'no_duration_filesize',
+      '-max_muxing_queue_size', '2048',
       '-shortest',
       '-f', 'flv',
       targetUrl
     ];
-  } else if (mode === 'transcode') {
-    // compatibility mode: transcode to standard h264 & aac which YouTube/Facebook definitely support
+  } else if (effectiveMode === 'transcode') {
+    // Transcode mode: high reliability H.264 + AAC for YouTube / Facebook Live
     args = [
       '-loglevel', 'info',
+      '-user_agent', userAgentStr,
+      '-headers', refererHeader,
       '-reconnect', '1',
       '-reconnect_at_eof', '1',
       '-reconnect_streamed', '1',
@@ -334,22 +356,29 @@ app.post('/api/stream/start', async (req, res) => {
       '-map', '0:v:0?',
       '-map', '0:a:0?',
       '-c:v', 'libx264',
-      '-preset', 'veryfast',
+      '-preset', 'ultrafast',
+      '-tune', 'zerolatency',
       '-b:v', '2500k',
       '-maxrate', '3000k',
       '-bufsize', '6000k',
       '-pix_fmt', 'yuv420p',
-      '-g', '50', // keyframe every 2 seconds for 25/30fps
+      '-g', '50',
+      '-r', '25',
       '-c:a', 'aac',
       '-b:a', '128k',
       '-ar', '44100',
+      '-af', 'aresample=async=1',
+      '-flvflags', 'no_duration_filesize',
+      '-max_muxing_queue_size', '2048',
       '-f', 'flv',
       targetUrl
     ];
   } else {
-    // ultra-lightweight copy mode: doesn't use CPU, just pipes packets
+    // Direct copy mode
     args = [
       '-loglevel', 'info',
+      '-user_agent', userAgentStr,
+      '-headers', refererHeader,
       '-reconnect', '1',
       '-reconnect_at_eof', '1',
       '-reconnect_streamed', '1',
@@ -359,6 +388,8 @@ app.post('/api/stream/start', async (req, res) => {
       '-map', '0:a:0?',
       '-c:v', 'copy',
       '-c:a', 'copy',
+      '-flvflags', 'no_duration_filesize',
+      '-max_muxing_queue_size', '2048',
       '-f', 'flv',
       targetUrl
     ];
@@ -409,10 +440,10 @@ app.post('/api/stream/start', async (req, res) => {
           parsedError = 'مصدر القناة الأصلي غير متاح حالياً أو واجه مشكلة انقطاع مؤقت. يرجى تجربة قناة أخرى أو المحاولة لاحقاً.';
         } else if (logString.includes('HTTP error 403') || logString.includes('Forbidden')) {
           parsedError = 'خطأ بالصلاحيات (403 Forbidden) أثناء محاولة سحب البث الأصلي. المصدر يمنع الاتصال المباشر حالياً.';
-        } else if (logString.includes('Connection reset by peer') || logString.includes('Broken pipe')) {
-          parsedError = 'انقطع الاتصال بخادم يوتيوب/فيسبوك بشكل مفاجئ. يرجى تكرار المحاولة في وقت لاحق.';
+        } else if (logString.includes('Connection reset by peer') || logString.includes('Broken pipe') || logString.includes('Input/output error')) {
+          parsedError = 'تأكد من نسخ مفتاح البث السرّي من استديو يوتيوب بشكل صحيح بدون أي مسافات زائدة، وتأكد أن صفحة البث في يوتيوب جاهزة واستخدم "وضع التوافق (ترميز)".';
         } else {
-          parsedError = `فشل تشغيل البث المباشر. يرجى التحقق من نسخ "مفتاح البث السري" كاملاً من يوتيوب/فيسبوك بدون أي نقص، وتأكد من تحديثه.`;
+          parsedError = `فشل تشغيل البث المباشر. يرجى التحقق من نسخ "مفتاح البث السري" كاملاً من يوتيوب/فيسبوك بدون أي نقص، وتأكد من تفعيل "وضع التوافق".`;
         }
       }
 

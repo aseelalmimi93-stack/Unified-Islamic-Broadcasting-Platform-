@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { Play, Pause, Volume2, VolumeX, Maximize, RefreshCw, AlertCircle } from 'lucide-react';
+import { safeStorage } from '../utils/storage';
 
 interface HlsPlayerProps {
   src: string;
@@ -12,11 +13,11 @@ export default function HlsPlayer({ src, poster, isRadio = false }: HlsPlayerPro
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(() => {
-    const saved = localStorage.getItem('player_volume');
+    const saved = safeStorage.getItem('player_volume');
     return saved !== null ? parseFloat(saved) : 1.0;
   });
   const [isMuted, setIsMuted] = useState(() => {
-    const saved = localStorage.getItem('player_muted');
+    const saved = safeStorage.getItem('player_muted');
     return saved !== null ? saved === 'true' : false;
   });
   const [error, setError] = useState<string | null>(null);
@@ -139,8 +140,8 @@ export default function HlsPlayer({ src, poster, isRadio = false }: HlsPlayerPro
     const muted = val === 0;
     setIsMuted(muted);
     video.muted = muted;
-    localStorage.setItem('player_volume', val.toString());
-    localStorage.setItem('player_muted', muted.toString());
+    safeStorage.setItem('player_volume', val.toString());
+    safeStorage.setItem('player_muted', muted.toString());
   };
 
   const toggleMute = () => {
@@ -150,11 +151,11 @@ export default function HlsPlayer({ src, poster, isRadio = false }: HlsPlayerPro
       video.muted = false;
       video.volume = volume || 0.5;
       setIsMuted(false);
-      localStorage.setItem('player_muted', 'false');
+      safeStorage.setItem('player_muted', 'false');
     } else {
       video.muted = true;
       setIsMuted(true);
-      localStorage.setItem('player_muted', 'true');
+      safeStorage.setItem('player_muted', 'true');
     }
   };
 
